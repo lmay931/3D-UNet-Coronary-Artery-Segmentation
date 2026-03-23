@@ -1,0 +1,82 @@
+COMMANDS FOR UNET PROCESSING
+
+# Principal directory for our envoirement
+export nnUNet_raw=/group/donut/nnunet_data/nnUNet_raw
+export nnUNet_preprocessed=/group/donut/nnunet_preprocessed
+export nnUNet_results=/group/donut/nnunet_results
+export nnUNet_n_proc_DA=12
+export nnUNet_n_proc_preprocessing=12
+
+
+# Preprocessing
+/group/donut/bin/nnUNetv2_plan_and_preprocess -d 1 --verify_dataset_integrity
+
+
+# Training on GPU 1, --npz is for generating probabilities maps, 3d_fullres is the modality of training, 
+#the 1 between fullres and --npz is the fold you want to train on
+# to train lowres just change 3d_fullres in 3d_lowres
+nohup bash -c "CUDA_VISIBLE_DEVICES=1 /group/donut/bin/nnUNetv2_train 1 3d_fullres 1 --npz > /group/donut/nnunet_results/train1.log 2>&1" &
+
+
+# Commands to check training is going
+ps -ef | grep nnUNetv2_train
+nvidia-smi
+tail -f /group/donut/nnunet_results/train.log   (to read the log)
+    
+    
+# Inference 3d FUllres
+/group/donut/bin/nnUNetv2_predict \
+    -i /group/donut/new_images \
+    -o /group/donut/new_predictions \
+    -d 1 \
+    -c 3d_fullres \
+    -f all
+    
+    
+# Inference 3d Lowres
+/group/donut/bin/nnUNetv2_predict \
+    -i /group/donut/new_images \
+    -o /group/donut/new_predictions \
+    -d 1 \
+    -c 3d_lowres \
+    -f all
+    
+    
+with -i that accept every directory that respect the convention of files .nii.gz
+     -o is the output folder
+     -d 1 → dataset ID (same as training)
+     -c 3d_fullres → configuration “full resolution”
+     -f all → use all folds of the training (aggregated automatically)
+    
+    
+    
+# FINE TUNING TRY WE DID NOT PURSUED IN THE END
+
+
+# Fine Tuning of old model after making a backup copy
+nohup nnUNetv2_train 001 3d_fullres all \
+    -pretrained_weights /group/donut/nnunet_results/Dataset001_Task/nnUNetTrainer__nnUNetPlans__3d_fullres/fold_all/checkpoint_best.pth \
+    --num_epochs 200 \
+    > /group/donut/nnunet_results/Dataset001_Task/nnUNetTrainer__nnUNetPlans__3d_fullres/fine_tune_log.txt 2>&1 &
+    
+
+# Validation of interrupted fine tuning
+    (donut) tu-lmay@xray:~/group$ nohup bash -c "
+CUDA_VISIBLE_DEVICES=1 nnUNetv2_predict \
+ -i /group/donut/nnunet_data/nnUNet_raw/Dataset001_Task/imagesTr \
+ -o /group/donut/nnunet_results/Dataset001_Task/validation_ft \
+ -d 1 \
+ -c 3d_fullres \
+ -tr nnUNetTrainer \
+ -f all \
+ -chk checkpoint_best.pth \
+ --save_probabilities
+" > /group/donut/nnunet_results/validation_ft.log 2>&1 &
+
+
+# Evaluate validation foldfer for fine tuning
+nnUNetv2_evaluate_folder \
+    /group/donut/nnunet_data/nnUNet_raw/Dataset001_Task/labelsTr \
+    /group/donut/nnunet_results/Dataset001_Task/validation_ft \
+    -djfile /group/donut/nnunet_data/nnUNet_raw/Dataset001_Task/dataset.json \
+    -pfile /group/donut/nnunet_results/Dataset001_Task/nnUNetTrainer__nnUNetPlans__3d_fullres/plans.json
